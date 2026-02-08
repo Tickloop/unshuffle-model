@@ -54,6 +54,12 @@ def main() -> None:
     parser.add_argument("--num-layers", type=int, default=48, help="Number of blocks to add")
     parser.add_argument("--scorer", choices=["mse"], default="mse", help="Scoring heuristic")
     parser.add_argument("--device", default="cuda:0", help="Device for model and data (e.g. cuda:0)")
+    parser.add_argument(
+        "--eval-batch-size",
+        type=int,
+        default=32,
+        help="Number of candidate models to evaluate in parallel on GPU (default 32)",
+    )
     args = parser.parse_args()
 
     log_dir = Path("logs")
@@ -78,17 +84,19 @@ def main() -> None:
         pieces_dir=args.pieces_dir,
         final_layer_index=args.final_layer,
         device=args.device,
+        eval_batch_size=args.eval_batch_size,
     )
 
     logger.info(
-        "Running beam search: beam_size=%s, num_layers=%s, device=%s",
+        "Running beam search: beam_size=%s, num_layers=%s, device=%s, eval_batch_size=%s",
         config.beam_size,
         config.num_layers,
         config.device,
+        config.eval_batch_size,
     )
     best_state, best_score = beam_search_rebuild(X, y, scorer=scorer, config=config)
     logger.info("Best MSE: %s", best_score)
-    
+
     # Sanity: no repeated pieces (each piece used at most once)
     assert len(best_state.used_inp) == len(best_state.block_sequence)
     assert len(best_state.used_out) == len(best_state.block_sequence)
@@ -119,6 +127,7 @@ def main() -> None:
     ordering.append(config.final_layer_index)
     ordering_str = ",".join(map(str, ordering))
     logger.info("Layer checkpoints (forward order): %s", ordering_str)
+
 
 if __name__ == "__main__":
     main()

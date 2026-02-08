@@ -74,3 +74,34 @@ def build_model(
     final_linear = nn.Linear(IN_DIM, 1)
     final_linear.load_state_dict(final_state, strict=True)
     return FullModel(blocks=blocks, final_linear=final_linear)
+
+
+class BatchedModel(nn.Module):
+    """Wraps multiple FullModels to run forward in one pass; returns predictions of shape [B, N]."""
+
+    def __init__(self, models: list[FullModel]) -> None:
+        super().__init__()
+        self.models = nn.ModuleList(models)
+
+    def forward(self, x: torch.Tensor, use_streams: bool = True) -> torch.Tensor:
+        # x: [N, 48] -> stack of [N] from each model -> [B, N]
+        models = self.models
+        if use_streams and x.is_cuda and len(models) > 1:
+            # Run each model on its own CUDA stream for parallel execution
+            streams = [torch.cuda.Stream() for _ in range(len(models))]
+            preds: list[torch.Tensor] = [None] * len(models)  # type: ignore[list-item]
+            for i, m in enumerate(models):
+                with torch.cuda.stream(streams[i]):
+                    p = m(x)
+                    preds[i] = p.squeeze(-1) if p.dim() > 1 else p
+            torch.cuda.synchronize()
+            out = torch.stack(preds, dim=0)
+        else:
+            preds = [m(x) for m in models]
+            out = torch.stack([p.squeeze(-1) if p.dim() > 1 else p for p in preds], dim=0)
+        return out  # [B, N]
+
+
+def batched_mse(pred: torch.Tensor, y: torch.Tensor) -> torch.Tensor:
+    """pred: [B, N], y: [N]. Returns [B] MSE per model."""
+    return ((pred - y.unsqueeze(0)) ** 2).mean(dim=1)
